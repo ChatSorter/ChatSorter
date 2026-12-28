@@ -12,7 +12,9 @@ def calculate_text_similarity(text1: str, text2: str) -> float:
     return cosine_similarity(emb1, emb2)
 
 
-def calculate_summary_delta(current_messages: List[Dict], previous_summary: Optional[str]) -> Dict[str, Any]:
+def calculate_summary_delta(
+    current_messages: List[Dict], previous_summary: Optional[str]
+) -> Dict[str, Any]:
     current_text = " ".join([m.get("message", "") for m in current_messages])
 
     if not previous_summary:
@@ -20,7 +22,7 @@ def calculate_summary_delta(current_messages: List[Dict], previous_summary: Opti
             "is_delta": False,
             "changed_content": current_text,
             "similarity_to_previous": 0.0,
-            "topic_shift": False
+            "topic_shift": False,
         }
 
     similarity = calculate_text_similarity(current_text, previous_summary)
@@ -29,13 +31,19 @@ def calculate_summary_delta(current_messages: List[Dict], previous_summary: Opti
 
     return {
         "is_delta": is_continuation,
-        "changed_content": current_text if not is_continuation else f"[Continuation] {current_text}",
+        "changed_content": (
+            current_text
+            if not is_continuation
+            else f"[Continuation] {current_text}"
+        ),
         "similarity_to_previous": round(similarity, 3),
-        "topic_shift": topic_shift
+        "topic_shift": topic_shift,
     }
 
 
-def detect_topic_shift(current_text: str, previous_summary: Optional[str], threshold: float = 0.3) -> bool:
+def detect_topic_shift(
+    current_text: str, previous_summary: Optional[str], threshold: float = 0.3
+) -> bool:
     if not previous_summary:
         return False
 
@@ -43,7 +51,9 @@ def detect_topic_shift(current_text: str, previous_summary: Optional[str], thres
     return similarity < threshold
 
 
-def should_create_delta(similarity: float, delta_threshold: float = 0.6) -> bool:
+def should_create_delta(
+    similarity: float, delta_threshold: float = 0.6
+) -> bool:
     return similarity >= delta_threshold
 
 
@@ -59,11 +69,15 @@ def merge_summaries(summaries: List[str], max_length: int = 200) -> str:
 
     for summary in summaries:
         if "discussed" in summary:
-            after_discussed = summary.split("discussed")[1].split(",")[0].strip()
+            after_discussed = (
+                summary.split("discussed")[1].split(",")[0].strip()
+            )
             all_topics.add(after_discussed)
 
         if "mentioned" in summary:
-            after_mentioned = summary.split("mentioned")[1].split(",")[0].strip()
+            after_mentioned = (
+                summary.split("mentioned")[1].split(",")[0].strip()
+            )
             all_entities.append(after_mentioned)
 
     parts = []
@@ -86,7 +100,7 @@ def merge_summaries(summaries: List[str], max_length: int = 200) -> str:
     merged = "User " + ", ".join(parts) if parts else "User had conversation"
 
     if len(merged) > max_length:
-        merged = merged[:max_length-3] + "..."
+        merged = merged[: max_length - 3] + "..."
 
     return merged
 
@@ -105,18 +119,18 @@ def get_summary_diff(old_summary: str, new_summary: str) -> Dict[str, Any]:
         "is_similar": similarity > 0.6,
         "added_content": ", ".join(added) if added else None,
         "removed_content": ", ".join(removed) if removed else None,
-        "has_changes": len(added) > 0 or len(removed) > 0
+        "has_changes": len(added) > 0 or len(removed) > 0,
     }
 
 
-def compress_summaries(summaries: List[Dict[str, Any]], target_count: int = 5) -> List[Dict[str, Any]]:
+def compress_summaries(
+    summaries: List[Dict[str, Any]], target_count: int = 5
+) -> List[Dict[str, Any]]:
     if len(summaries) <= target_count:
         return summaries
 
     sorted_summaries = sorted(
-        summaries,
-        key=lambda x: x.get('importance_score', 0),
-        reverse=True
+        summaries, key=lambda x: x.get("importance_score", 0), reverse=True
     )
 
     return sorted_summaries[:target_count]

@@ -66,6 +66,7 @@ Run it from the repository root. Data is written under `./data` unless you set `
 | `features/embeddings/` | Embeddings through Ollama, with a cache. |
 | `features/scoring/`, `features/extraction/` | Importance and confidence scoring, and entity extraction. |
 | `utils/`, `config.py` | Helpers and settings. |
+| `benchmarks/` | The LoCoMo benchmark harness, method and results. |
 
 ## Configuration
 
@@ -89,7 +90,7 @@ Set these as ordinary environment variables.
 
 ## Status
 
-This is early software. No benchmark results are published yet. A reproducible evaluation will be added once a run with a strong independent judge has been completed.
+This is early software. On the LoCoMo long-term memory benchmark (1,540 questions, one run, our own harness) it scored 70.6% with `gpt-6-sol` as a strict judge and 90.8% with `gpt-6-luna` judging under Mem0's prompt, on answers written by `gpt-6-luna`, with 200 retrieved memories. The two judging setups differ by about 20 points on the same answers, mostly because of the prompt, so read both. Method, caveats and the harness are in [`benchmarks/`](benchmarks/README.md). The harness calls a ChatSorter server that is not in this repository, so the full run cannot be repeated from the repository alone.
 
 The engine stores data as unencrypted JSON files and has no authentication layer. If you expose it over a network, put your own access control in front of it.
 

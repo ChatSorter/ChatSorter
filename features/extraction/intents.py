@@ -15,23 +15,25 @@ def detect_intent(text: str) -> Dict[str, Any]:
             detected_intents.append(intent)
             intent_scores[intent] = {
                 "confidence": confidence,
-                "matches": matches
+                "matches": matches,
             }
 
     if detected_intents:
-        primary_intent = max(intent_scores.items(), key=lambda x: x[1]["confidence"])
+        primary_intent = max(
+            intent_scores.items(), key=lambda x: x[1]["confidence"]
+        )
         return {
             "primary": primary_intent[0],
             "confidence": primary_intent[1]["confidence"],
             "all_detected": detected_intents,
-            "scores": intent_scores
+            "scores": intent_scores,
         }
     else:
         return {
             "primary": "statement",
             "confidence": 0.5,
             "all_detected": [],
-            "scores": {}
+            "scores": {},
         }
 
 

@@ -2,7 +2,9 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 
-def format_timestamp(dt: Optional[datetime] = None, include_tz: bool = True) -> str:
+def format_timestamp(
+    dt: Optional[datetime] = None, include_tz: bool = True
+) -> str:
     """Format datetime as ISO 8601 string"""
     if dt is None:
         dt = datetime.now(timezone.utc)
@@ -19,8 +21,8 @@ def format_timestamp(dt: Optional[datetime] = None, include_tz: bool = True) -> 
 def parse_timestamp(timestamp: str) -> Optional[datetime]:
     """Parse ISO format timestamp string"""
     try:
-        if timestamp.endswith('Z'):
-            timestamp = timestamp.replace('Z', '+00:00')
+        if timestamp.endswith("Z"):
+            timestamp = timestamp.replace("Z", "+00:00")
 
         dt = datetime.fromisoformat(timestamp)
 

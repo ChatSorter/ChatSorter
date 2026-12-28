@@ -37,6 +37,7 @@ def simple_embedding_checked(text: str):
         return _zero_vector(), False
 
     import requests
+
     global _detected_dim
     # Three attempts with a short pause: a single timeout while Ollama is busy
     # with an extraction job is common and usually clears within a moment.
@@ -47,9 +48,9 @@ def simple_embedding_checked(text: str):
                 json={
                     "model": OLLAMA_EMBED_MODEL,
                     "prompt": text.strip(),
-                    "options": {"num_gpu": 99}
+                    "options": {"num_gpu": 99},
                 },
-                timeout=30
+                timeout=30,
             )
             if resp.status_code == 200:
                 embedding = resp.json().get("embedding", [])
@@ -57,17 +58,28 @@ def simple_embedding_checked(text: str):
                     _detected_dim = len(embedding)
                     return embedding, True
             else:
-                logger.warning(f"[EMBED] Ollama embedding attempt {attempt}/{EMBED_ATTEMPTS} "
-                               f"returned HTTP {resp.status_code}")
+                logger.warning(
+                    "[EMBED] Ollama embedding attempt "
+                    f"{attempt}/{EMBED_ATTEMPTS} "
+                    f"returned HTTP {resp.status_code}"
+                )
         except Exception as e:
-            logger.warning(f"[EMBED] Ollama embedding attempt {attempt}/{EMBED_ATTEMPTS} failed: {e}")
+            logger.warning(
+                f"[EMBED] Ollama embedding attempt {attempt}/{EMBED_ATTEMPTS} "
+                f"failed: {e}"
+            )
         if attempt < EMBED_ATTEMPTS:
             time.sleep(attempt)
 
     EMBED_STATS["fallbacks"] += 1
-    logger.error(f"[EMBED] Ollama embedding UNAVAILABLE after {EMBED_ATTEMPTS} attempts "
-                 f"(total fallbacks so far: {EMBED_STATS['fallbacks']}). Returning a hash vector "
-                 "that is NOT a real embedding; callers must treat the result as failed.")
+    logger.error(
+        f"[EMBED] Ollama embedding UNAVAILABLE after {EMBED_ATTEMPTS} "
+        "attempts "
+        f"(total fallbacks so far: {EMBED_STATS['fallbacks']}). Returning a "
+        "hash vector "
+        "that is NOT a real embedding; callers must treat the result as "
+        "failed."
+    )
     return _hash_fallback(text), False
 
 
@@ -106,11 +118,16 @@ def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
         global _last_dim_warn, _dim_warn_suppressed
         now = time.time()
         if now - _last_dim_warn >= 60:
-            extra = f" (+{_dim_warn_suppressed} similar suppressed)" if _dim_warn_suppressed else ""
+            extra = (
+                f" (+{_dim_warn_suppressed} similar suppressed)"
+                if _dim_warn_suppressed
+                else ""
+            )
             logger.warning(
                 f"[EMBED] cosine_similarity: dimension mismatch "
                 f"({len(vec1)} vs {len(vec2)}) — returning 0.0{extra}. "
-                "Usually means Ollama embedding timed out for the query or a memory."
+                "Usually means Ollama embedding timed out for the query or a "
+                "memory."
             )
             _last_dim_warn = now
             _dim_warn_suppressed = 0

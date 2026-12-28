@@ -20,7 +20,7 @@ def detect_decision(text: str) -> Optional[Dict[str, Any]]:
                 "phrase": marker,
                 "context": context,
                 "is_negative": is_negative,
-                "position": start_idx
+                "position": start_idx,
             }
 
     return None
@@ -70,15 +70,17 @@ def extract_all_decisions(text: str) -> List[Dict[str, Any]]:
             context = text[context_start:context_end].strip()
             is_negative = decision_type == "negative"
 
-            decisions.append({
-                "detected": True,
-                "type": decision_type,
-                "confidence": 0.75,
-                "phrase": marker,
-                "context": context,
-                "is_negative": is_negative,
-                "position": idx
-            })
+            decisions.append(
+                {
+                    "detected": True,
+                    "type": decision_type,
+                    "confidence": 0.75,
+                    "phrase": marker,
+                    "context": context,
+                    "is_negative": is_negative,
+                    "position": idx,
+                }
+            )
 
             start = idx + len(marker)
 

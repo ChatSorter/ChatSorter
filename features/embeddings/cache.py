@@ -6,18 +6,21 @@ from config import CACHE_MAX_SIZE, EMBEDDING_CACHE_ENABLED
 
 
 class EmbeddingCache:
-
     """LRU cache for embeddings with TTL and statistics"""
+
     def __init__(self, max_size: int = None, ttl: Optional[int] = None):
         self.max_size = max_size or CACHE_MAX_SIZE
         self.ttl = ttl
         self.enabled = EMBEDDING_CACHE_ENABLED
-        self._cache: OrderedDict[int, Tuple[List[float], float]] = OrderedDict()
+        self._cache: OrderedDict[int, Tuple[List[float], float]] = (
+            OrderedDict()
+        )
         self._hits = 0
         self._misses = 0
         self._evictions = 0
-        # Many request threads share this cache. OrderedDict.move_to_end() on a key
-        # another thread just evicted raises KeyError, so every access takes the lock.
+        # Many request threads share this cache. OrderedDict.move_to_end() on a
+        # key another thread just evicted raises KeyError, so every access
+        # takes the lock.
         self._lock = threading.Lock()
 
     def get(self, text: str) -> Optional[List[float]]:
@@ -76,7 +79,7 @@ class EmbeddingCache:
             "size": len(self._cache),
             "max_size": self.max_size,
             "hit_rate": round(hit_rate, 2),
-            "enabled": self.enabled
+            "enabled": self.enabled,
         }
 
     def size(self) -> int:
@@ -94,7 +97,8 @@ class EmbeddingCache:
 
         now = time.time()
         expired_keys = [
-            key for key, (_, ts) in self._cache.items()
+            key
+            for key, (_, ts) in self._cache.items()
             if (now - ts) > self.ttl
         ]
 
@@ -114,6 +118,7 @@ def get_embedding_checked(text: str) -> Tuple[List[float], bool]:
         return cached, True
 
     from .simple import simple_embedding_checked
+
     embedding, is_real = simple_embedding_checked(text)
     # Only cache real Ollama vectors. Caching the hash fallback would keep
     # serving a wrong-sized, meaningless vector for this text long after
@@ -125,5 +130,6 @@ def get_embedding_checked(text: str) -> Tuple[List[float], bool]:
 
 
 def get_embedding_cached(text: str) -> List[float]:
-    """Get embedding with global cache (vector only; see get_embedding_checked)"""
+    """Get embedding with global cache (vector only, see
+    get_embedding_checked)."""
     return get_embedding_checked(text)[0]

@@ -9,7 +9,7 @@ def setup_logger(
     name: str,
     log_file: Optional[str] = None,
     level: str = None,
-    format_string: str = None
+    format_string: str = None,
 ) -> logging.Logger:
     """Set up a logger with file and console handlers"""
     logger = logging.getLogger(name)
@@ -49,34 +49,26 @@ def log_exception(logger: logging.Logger, message: str, exc_info: bool = True):
 def configure_app_logging():
     """Configure all application loggers"""
     app_logger = setup_logger(
-        'chatsorter',
-        log_file='chatsorter.log',
-        level=LOG_LEVEL
+        "chatsorter", log_file="chatsorter.log", level=LOG_LEVEL
     )
 
     access_logger = setup_logger(
-        'access',
+        "access",
         log_file=ACCESS_LOG_FILE,
-        level='INFO',
-        format_string='%(asctime)s - %(message)s'
+        level="INFO",
+        format_string="%(asctime)s - %(message)s",
     )
 
     error_logger = setup_logger(
-        'error',
-        log_file=ERROR_LOG_FILE,
-        level='ERROR'
+        "error", log_file=ERROR_LOG_FILE, level="ERROR"
     )
 
-    return {
-        'app': app_logger,
-        'access': access_logger,
-        'error': error_logger
-    }
+    return {"app": app_logger, "access": access_logger, "error": error_logger}
 
 
 class LogContext:
-
     """Context manager for temporary log level changes"""
+
     def __init__(self, logger: logging.Logger, level: str):
         self.logger = logger
         self.new_level = getattr(logging, level)
