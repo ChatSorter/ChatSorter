@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 OLLAMA_BASE = "http://localhost:11434"
 OLLAMA_URL = f"{OLLAMA_BASE}/api/generate"
 
+#hardcoded but can be changed to "os.environ.get()" if you have the .env file
 OLLAMA_MODEL = "hf.co/unsloth/gemma-3-12b-it-GGUF:UD-Q3_K_XL"
 
 # "seed" makes the sampled output repeatable for the same prompt (temperature
