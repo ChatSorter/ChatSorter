@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a security problem. Email jacob@chatsorter.com with:
+Please do not open a public issue for a security problem. Email support@chatsorter.com with:
 
 - what you found and where (file and line if you can)
 - steps to reproduce
