@@ -1,5 +1,61 @@
 #!/usr/bin/env python3
-"""LoCoMo benchmark harness for ChatSorter; runs ingestion, retrieval, answer generation, judging, and reporting."""
+"""
+LoCoMo benchmark harness for ChatSorter.
+
+It drives a running ChatSorter server over HTTP (/ingest, /search, /health).
+That server is not part of this repository; see README.md in this folder.
+It only needs Python 3.10+ and `requests`, and it never reads or prints
+ChatSorter, Stripe or Firebase keys. API keys come from environment
+variables:
+
+    CHATSORTER_API_KEY   a PAID-plan ChatSorter key (a full run is far above
+                         the demo limit)
+    OPENAI_API_KEY       only for the openai / openai-batch backends
+
+Stages (each can be re-run; results are appended to files in --out, so a
+crash costs nothing):
+
+    ingest     load the conversation into ChatSorter through /ingest and
+               wait until it is fully processed
+    retrieve   run /search for every question and save what came back
+    answer     have a model answer each question from the retrieved memories
+    judge      have a model grade each answer against the gold answer
+    report     print scores and an integrity verdict (VALID / INVALID, with
+               reasons)
+    all        ingest, retrieve, answer, judge, report (local backends only)
+    models     list the model IDs your OpenAI key can use, so you can pass
+               the exact string
+
+Defaults follow Mem0's published LoCoMo runner (mem0ai/memory-benchmarks):
+their answer and judge prompts (copied verbatim), speaker A = user and
+B = assistant, image captions in the text, 1,540 questions (categories 1-4),
+and retrieval of 50 memories scored at 10, 20 and 50. Use --prompt-style own
+for this script's simpler prompts. Answers and judgments are stored per
+prompt style, so the two never overwrite each other.
+
+Local test (any Ollama model), first conversation only. Ingest runs once;
+later runs reuse it and only re-search, re-answer and re-judge what is
+missing:
+
+    python benchmark.py all --data locomo10.json --conv 0 --run-id gemma_r1 ^
+        --chatsorter-url https://api.chatsorter.com --backend ollama ^
+        --answer-model <ollama model> --judge-model <ollama model> --cutoffs 50
+
+Paid run through the OpenAI Batch API (retrieval stays local, answers and
+judging go to OpenAI):
+
+    python benchmark.py ingest   ... --run-id full_r1 --all
+    python benchmark.py retrieve ... --run-id full_r1 --all
+    python benchmark.py answer   --backend openai-batch --answer-model <ID> ^
+        --run-id full_r1 --all --yes
+    python benchmark.py answer   --backend openai-batch --collect ^
+        --run-id full_r1 --all
+    python benchmark.py judge    --backend openai-batch --judge-model <ID> ^
+        --run-id full_r1 --all --yes
+    python benchmark.py judge    --backend openai-batch --collect ^
+        --run-id full_r1 --all
+    python benchmark.py report   --run-id full_r1 --all
+"""
 
 import argparse
 import hashlib
@@ -22,6 +78,9 @@ except ImportError:
 
 SCRIPT_VERSION = "2.0"
 
+# LoCoMo question categories: 1 multi-hop, 2 temporal, 3 open-domain,
+# 4 single-hop, 5 adversarial (unanswerable). The names are unverified;
+# check the dataset README before quoting them.
 CATEGORY_NAMES = {
     1: "multi-hop",
     2: "temporal",
@@ -51,8 +110,10 @@ MONTHS = {
     )
 }
 
+
 def log(msg):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
 
 def sha256_file(path):
     h = hashlib.sha256()
@@ -60,6 +121,7 @@ def sha256_file(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
 
 def read_jsonl(path):
     rows = []
@@ -74,15 +136,23 @@ def read_jsonl(path):
                         pass
     return rows
 
+
 _FILE_LOCK = threading.Lock()
+
 
 def append_jsonl(path, row):
     with _FILE_LOCK:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
+
 def drop_llm_rows(out, prefix=None, ids=None):
-    """Forget stored answers and judgments (every prompt style) for these questions so they are redone."""
+    """Forget stored answers and judgments (every prompt style) for these
+    questions so they are redone.
+
+    prefix: drop every row whose id starts with it (e.g. "3_17@").
+    ids: drop exactly these ids.
+    """
     with _FILE_LOCK:
         for f in list(out.glob("answers_*.jsonl")) + list(
             out.glob("judgments_*.jsonl")
@@ -104,12 +174,15 @@ def drop_llm_rows(out, prefix=None, ids=None):
                     encoding="utf-8",
                 )
 
+
 def write_json(path, obj):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=2, ensure_ascii=False)
 
+
 def parse_session_date(text):
-    """'1:56 pm on 8 May, 2023' -> '2023-05-08'."""
+    """'1:56 pm on 8 May, 2023' -> '2023-05-08'. Returns None when it cannot be
+    parsed."""
     if not text:
         return None
     m = re.search(r"(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})", text)
@@ -120,9 +193,11 @@ def parse_session_date(text):
         return None
     return f"{int(m.group(3)):04d}-{month:02d}-{int(m.group(1)):02d}"
 
+
 def load_conversations(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
 
 def caption_tag(turn):
     """Image tag, worded exactly like Mem0's LoCoMo runner."""
@@ -136,8 +211,10 @@ def caption_tag(turn):
         return f"[Sharing image that shows: {blip}]"
     return ""
 
+
 def reference_date(sample):
-    """Raw date string of the chronologically last session (Mem0 passes this to the answerer)."""
+    """Raw date string of the chronologically last session (Mem0 passes this to
+    the answerer)."""
     conv = sample["conversation"]
     best = None
     for k, v in conv.items():
@@ -148,8 +225,13 @@ def reference_date(sample):
                 best = (key, v)
     return best[1] if best else None
 
+
 def conversation_messages(sample, captions, mem0_roles):
-    """Flatten sessions in order."""
+    """Flatten sessions in order. Returns a list of ingest messages.
+
+    mem0_roles: speaker_a is "user" and speaker_b is "assistant" (as Mem0's
+    runner does); otherwise every turn is sent as "user".
+    """
     conv = sample["conversation"]
     speaker_a = conv.get("speaker_a")
     sessions = sorted(
@@ -182,6 +264,7 @@ def conversation_messages(sample, captions, mem0_roles):
             out.append(msg)
     return out
 
+
 def selected(data, args):
     if args.all:
         return list(range(len(data)))
@@ -189,8 +272,10 @@ def selected(data, args):
         return [int(x) for x in args.conv.split(",")]
     return [0]
 
+
 def ids(args, idx):
     return f"locomo_{args.run_id}_c{idx}", f"bench_{args.run_id}_c{idx}"
+
 
 class ChatSorter:
     def __init__(self, base, key):
@@ -224,6 +309,7 @@ class ChatSorter:
         r = requests.get(self.base + "/health", timeout=30)
         r.raise_for_status()
         return r.json()
+
 
 def stage_ingest(args, data, cs, out, convs=None):
     manifest_path = out / "manifest.json"
@@ -314,7 +400,7 @@ def stage_ingest(args, data, cs, out, convs=None):
             if time.time() - t0 > args.ingest_timeout:
                 raise SystemExit("ingest timed out; raise --ingest-timeout")
             time.sleep(10)
-        
+        # background summaries must drain before anything is searched
         calm = 0
         while calm < 3:
             h = cs.health()
@@ -340,12 +426,15 @@ def stage_ingest(args, data, cs, out, convs=None):
     manifest["health_after_ingest"] = cs.health()
     write_json(manifest_path, manifest)
 
+
 def load_retrieval(path):
-    """Latest row per question (a re-run of a question replaces the earlier row)."""
+    """Latest row per question (a re-run of a question replaces the earlier
+    row)."""
     latest = {}
     for r in read_jsonl(path):
         latest[r["qid"]] = r
     return list(latest.values())
+
 
 def retrieval_ok(r, top_k):
     return (
@@ -355,9 +444,12 @@ def retrieval_ok(r, top_k):
         and (r.get("top_k") or 10) >= top_k
     )
 
+
 def stage_retrieve(args, data, cs, out, convs=None):
     path = out / "retrieval.jsonl"
-
+    # a question counts as done only if its stored search was clean and at
+    # least as deep as --top-k; failed, degraded, empty or shallower searches
+    # are redone (ingest is NOT repeated)
     stored = load_retrieval(path)
     done = {r["qid"] for r in stored if retrieval_ok(r, args.top_k)}
     existing = {r["qid"] for r in stored}
@@ -376,7 +468,10 @@ def stage_retrieve(args, data, cs, out, convs=None):
             if qid in done:
                 continue
             if first:
-
+                # the first search of a conversation loads the embedding model
+                # (slow, and it competes with the local answering model for the
+                # GPU): send a throwaway search and wait for it to come back
+                # clean
                 warm = {
                     "chat_id": chat_id,
                     "user_id": user_id,
@@ -412,7 +507,7 @@ def stage_retrieve(args, data, cs, out, convs=None):
                 else parse_session_date(reference_date(data[idx]) or "")
             )
             if as_of:
-                
+                # "today" for date labels = the last message's date (a replay)
                 body["as_of"] = as_of
             for attempt in range(4):
                 r = cs.req("POST", "/search", body, timeout=300)
@@ -462,13 +557,15 @@ def stage_retrieve(args, data, cs, out, convs=None):
             )
             done.add(qid)
             if qid in existing:
-
+                # this question was searched again, so answers made from the
+                # old (failed or shallower) search are stale
                 drop_llm_rows(out, prefix=qid + "@")
         log(
             f"conv {idx}: retrieval stored "
             f"({sum(1 for r in load_retrieval(path) if r['conv'] == idx)} "
             "questions)"
         )
+
 
 def ollama_chat(
     args, model, prompt, system="", json_mode=False, max_tokens=0, schema=None
@@ -510,6 +607,7 @@ def ollama_chat(
                 return f"[ERROR {type(e).__name__}]", {}
             time.sleep(3 * (attempt + 1))
 
+
 ANSWER_SCHEMA = {
     "type": "object",
     "properties": {
@@ -520,8 +618,13 @@ ANSWER_SCHEMA = {
     "additionalProperties": False,
 }
 
+
 def structured_to_text(raw):
-    """--structured-answers: the model was forced to reply as {\"reasoning\": ..., \"answer\": ...}."""
+    """--structured-answers: the model was forced to reply as {"reasoning":
+    ..., "answer": ...}. Stored as the reasoning followed by a line 'ANSWER:
+    <answer>', so everything downstream is unchanged. A reply that is not valid
+    or has an empty answer is stored as it came, and the report flags it.
+    """
     try:
         j = json.loads(raw)
     except Exception:
@@ -536,24 +639,29 @@ def structured_to_text(raw):
     )
     return f"{reasoning.strip()}\nANSWER: {ans.strip()}"
 
+
 def style_tag(args):
     return args.prompt_style + (
         "_structured" if getattr(args, "structured_answers", False) else ""
     )
 
+
 def openai_headers():
     key = (
         os.environ.get("OPENAI_API_KEY", "").strip().strip("\"'").strip()
-    )  
+    )  # CMD keeps quotes typed after '='
     if not key:
         raise SystemExit("OPENAI_API_KEY is not set in your environment")
     return {"Authorization": f"Bearer {key}"}
 
+
 def openai_ok(r, what):
-    """raise_for_status, but first print what OpenAI said (never the key) so the reason is visible."""
+    """raise_for_status, but first print what OpenAI said (never the key) so
+    the reason is visible."""
     if r.status_code >= 400:
         print(f"  OpenAI refused {what}: HTTP {r.status_code}: {r.text[:400]}")
     r.raise_for_status()
+
 
 def openai_body(
     model,
@@ -585,6 +693,7 @@ def openai_body(
         body["response_format"] = {"type": "json_object"}
     return body
 
+
 def openai_chat(
     args, model, prompt, system="", json_mode=False, max_tokens=0, schema=None
 ):
@@ -609,6 +718,7 @@ def openai_chat(
     if schema:
         content = structured_to_text(content)
     return content, {}
+
 
 def batch_submit(
     args,
@@ -696,6 +806,7 @@ def batch_submit(
         )
     return bid
 
+
 def batch_collect(args, stage, out, schema=None):
     tag = judge_tag(args) if stage == "judge" else style_tag(args)
     info = json.load(open(out / f"batch_{stage}_{tag}.json"))
@@ -736,6 +847,7 @@ def batch_collect(args, stage, out, schema=None):
         )
     return batch_results(args, b, schema)
 
+
 def batch_results(args, b, schema=None):
     base = args.openai_base_url
     r = requests.get(
@@ -745,6 +857,7 @@ def batch_results(args, b, schema=None):
     )
     openai_ok(r, "downloading the batch results")
     return parse_batch_output(r.text, schema)
+
 
 def parse_batch_output(text_in, schema=None):
     results = {}
@@ -771,6 +884,7 @@ def parse_batch_output(text_in, schema=None):
             )
     return results
 
+
 def batch_submit_or_none(
     args,
     stage,
@@ -783,7 +897,9 @@ def batch_submit_or_none(
     schema,
     label,
 ):
-    """batch_submit, but a server error (5xx) or rate limit (429) from OpenAI while creating the batch waits and returns None instead of crashing, so the caller tries again."""
+    """batch_submit, but a server error (5xx) or rate limit (429) from OpenAI
+    while creating the batch waits and returns None instead of crashing, so the
+    caller tries again."""
     try:
         return batch_submit(
             args,
@@ -807,6 +923,7 @@ def batch_submit_or_none(
         time.sleep(args.batch_retry_wait)
         return None
 
+
 def batch_run_async(
     args,
     stage,
@@ -819,7 +936,12 @@ def batch_run_async(
     max_tokens,
     schema,
 ):
-    """Submit many small batches without waiting for them, so the PC can be switched off afterwards."""
+    """Submit many small batches without waiting for them, so the PC can be
+    switched off afterwards. Run the same command again later: it collects the
+    batches that finished and submits whatever is left. Every batch id is kept
+    in a record file, so a batch that is still running is never submitted
+    twice.
+    """
     base = args.openai_base_url
     tag = judge_tag(args) if stage == "judge" else style_tag(args)
     rec_path = out / f"batches_{stage}_{tag}.json"
@@ -952,6 +1074,7 @@ def batch_run_async(
         "submits anything left."
     )
 
+
 def batch_run_chunked(
     args,
     stage,
@@ -964,7 +1087,9 @@ def batch_run_chunked(
     max_tokens,
     schema,
 ):
-    """Small batches, one at a time."""
+    """Small batches, one at a time. Each finished batch is saved at once, so
+    a stop or a crash loses nothing: run the same command again and it carries
+    on with what is still missing."""
     size = args.batch_size
     chunks = [
         todo[slice(start, start + size)] for start in range(0, len(todo), size)
@@ -1032,7 +1157,7 @@ def batch_run_chunked(
             got = bad = 0
             for cid, text in batch_collect(args, stage, out, schema).items():
                 if text.startswith("[ERROR batch item failed]"):
-                    
+                    # Left unsaved on purpose: the next run asks for it again.
                     bad += 1
                 elif cid not in saved:
                     append_jsonl(result_path, {"id": cid, "text": text})
@@ -1058,7 +1183,9 @@ def batch_run_chunked(
         "nothing is missing."
     )
 
+
 IMPORTED = set()
+
 
 def run_jobs(
     args,
@@ -1072,7 +1199,8 @@ def run_jobs(
     max_tokens=0,
     schema=None,
 ):
-    """jobs: list of (custom_id, prompt)."""
+    """jobs: list of (custom_id, prompt). Results are stored one per line in
+    result_path."""
     imp = getattr(args, "import_batch", "")
     if imp and (stage, imp) not in IMPORTED:
         IMPORTED.add((stage, imp))
@@ -1153,6 +1281,10 @@ def run_jobs(
             )
     else:
         raise SystemExit(f"unknown backend {args.backend}")
+
+
+# Mem0 prompts, copied verbatim from mem0ai/memory-benchmarks
+# (benchmarks/locomo/prompts.py).
 
 ANSWER_GENERATION_PROMPT = """\
 You are answering a question using retrieved memories from past \
@@ -1283,6 +1415,7 @@ Question: {question}
 Work through Steps 1-7, then give your final answer after "ANSWER:".
 """
 
+
 _JUDGE_TEMPLATE = """Label the generated answer as CORRECT or WRONG.
 {evidence_section}
 ## Rules
@@ -1348,6 +1481,8 @@ JUDGE_PROMPT_MEM0 = _JUDGE_TEMPLATE.format(
     evidence_section="", evidence_rule="", evidence_wrong_clause=""
 )
 
+# Strict judge (--judge-style strict): written for this project, not taken
+# from Mem0. It is meant to be hard to pass.
 JUDGE_PROMPT_STRICT = """\
 Label the generated answer as CORRECT or WRONG. Be strict: the generated \
 answer must contain everything the gold answer asks for, and nothing in it \
@@ -1406,6 +1541,8 @@ JUDGE_SYSTEM_PROMPT = (
     "with the format requested."
 )
 
+# This script's own, simpler prompts (--prompt-style own).
+
 ANSWER_PROMPT = """\
 You are answering a question about a long conversation between {a} and {b}.
 Below are memories retrieved from that conversation, each with the date of \
@@ -1441,11 +1578,14 @@ Generated answer: {generated}
 Reply with only a JSON object like {{"label": "CORRECT"}} or {{"label": \
 "WRONG"}}."""
 
+
 def preprocess_gold(category, answer):
-    """Mem0: for category 3 (open-domain) only the part before the first semicolon is the gold answer."""
+    """Mem0: for category 3 (open-domain) only the part before the first
+    semicolon is the gold answer."""
     if category == 3 and ";" in answer:
         return answer.split(";")[0].strip()
     return answer
+
 
 def human_date(iso):
     try:
@@ -1455,8 +1595,10 @@ def human_date(iso):
     except ValueError:
         return None
 
+
 def format_memories_mem0(mems):
-    """Same layout as Mem0's runner: oldest first, human-readable date, no rank or score."""
+    """Same layout as Mem0's runner: oldest first, human-readable date, no rank
+    or score."""
     if not mems:
         return "(No relevant memories found)"
     ordered = sorted(mems, key=lambda m: m.get("session_date") or "")
@@ -1472,6 +1614,7 @@ def format_memories_mem0(mems):
         )
     return "\n".join(lines)
 
+
 def format_memories(mems):
     if not mems:
         return "(none)"
@@ -1480,39 +1623,48 @@ def format_memories(mems):
         for m in mems
     )
 
+
 def final_answer(text):
     if "ANSWER:" in text:
         return text.rsplit("ANSWER:", 1)[-1].strip()
     return text.strip()
 
+
 def judge_tag(args):
-    """Judgments (and judge batch records) are also kept per judge style, so a strict re-judge never overwrites a lenient one."""
+    """Judgments (and judge batch records) are also kept per judge style, so a
+    strict re-judge never overwrites a lenient one."""
     return style_tag(args) + (
         "_strict"
         if getattr(args, "judge_style", "lenient") == "strict"
         else ""
     )
 
+
 def llm_files(args, out):
-    """Answers and judgments are kept per prompt style, so mem0 and own runs never overwrite each other."""
+    """Answers and judgments are kept per prompt style, so mem0 and own runs
+    never overwrite each other."""
     tag = style_tag(args)
     return (
         out / f"answers_{tag}.jsonl",
         out / f"judgments_{judge_tag(args)}.jsonl",
     )
 
+
 def cutoffs_of(args):
     return [int(x) for x in str(args.cutoffs).split(",") if x.strip()]
+
 
 def token_limit(args, stage):
     if args.max_output_tokens:
         return args.max_output_tokens
     if args.backend != "ollama":
-
+        # No cap, like Mem0's runner (a cap can cut off a reasoning model
+        # before it answers).
         return 0
     if args.prompt_style == "mem0":
         return 4096 if stage == "answer" else 300
     return 256 if stage == "answer" else 64
+
 
 def stage_answer(args, data, out, conv=None):
     cuts = cutoffs_of(args)
@@ -1576,6 +1728,7 @@ def stage_answer(args, data, out, conv=None):
         schema=ANSWER_SCHEMA if args.structured_answers else None,
     )
 
+
 def stage_judge(args, data, out, conv=None):
     retr = {r["qid"]: r for r in load_retrieval(out / "retrieval.jsonl")}
     answers = {r["id"]: r["text"] for r in read_jsonl(llm_files(args, out)[0])}
@@ -1620,11 +1773,13 @@ def stage_judge(args, data, out, conv=None):
         max_tokens=token_limit(args, "judge"),
     )
 
+
 def normalize(s):
     s = s.lower()
     s = "".join(ch for ch in s if ch not in set(string.punctuation))
     s = re.sub(r"\b(a|an|the)\b", " ", s)
     return s.split()
+
 
 def token_f1(pred, gold):
     p, g = normalize(pred), normalize(gold)
@@ -1636,6 +1791,7 @@ def token_f1(pred, gold):
         return 0.0
     prec, rec = n / len(p), n / len(g)
     return 2 * prec * rec / (prec + rec)
+
 
 def parse_label(text):
     try:
@@ -1655,6 +1811,7 @@ def parse_label(text):
     if t.startswith("WRONG"):
         return False
     return None
+
 
 def stage_report(args, data, cs, out):
     retrieval = load_retrieval(out / "retrieval.jsonl")
@@ -1703,7 +1860,8 @@ def stage_report(args, data, cs, out):
             lab = parse_label(judgments[aid])
             if lab is None:
                 unparsed += 1
-
+                # Mem0's runner scores an unreadable judge reply as WRONG;
+                # it is also flagged below.
                 lab = False
             cc["correct"] += int(lab)
             rows.append(
@@ -1721,6 +1879,8 @@ def stage_report(args, data, cs, out):
         per_cutoff[c] = by_cat
     write_json(out / "per_question.json", rows)
 
+    # integrity: the point of this tool is to refuse to call a broken run a
+    # result
     problems = []
     manifest = (
         json.load(open(out / "manifest.json"))
@@ -1929,6 +2089,7 @@ def stage_report(args, data, cs, out):
         },
     )
 
+
 def cmd_models(args):
     r = requests.get(
         args.openai_base_url + "/v1/models",
@@ -1948,6 +2109,11 @@ def cmd_models(args):
     for m in sorted(x["id"] for x in r.json()["data"]):
         print(m)
 
+
+# Settings used only when this file is run with no arguments (for example
+# with the Play button in VS Code). With arguments
+# (python benchmark.py all --conv 0 ...) they are ignored.
+# PLAY_KEY: the ChatSorter benchmark key, or empty to be asked each time.
 PLAY_KEY = ""
 PLAY_MODEL = "hf.co/unsloth/gemma-3-12b-it-GGUF:UD-Q3_K_XL"
 PLAY_ARGS = [
@@ -1973,6 +2139,7 @@ PLAY_ARGS = [
     "hosted API, gemma-3-12b-it UD-Q3_K_XL answer+judge",
 ]
 
+
 def apply_play_settings():
     if len(sys.argv) > 1:
         return
@@ -1988,8 +2155,12 @@ def apply_play_settings():
             ).strip()
         os.environ["CHATSORTER_API_KEY"] = key
 
+
 def run_pipelined(args, data, cs, out):
-    """Conversation N is answered and judged (local model) while conversation N+1 is already being ingested and searched on the ChatSorter server."""
+    """Conversation N is answered and judged (local model) while conversation
+    N+1 is already being ingested and searched on the ChatSorter server. Same
+    results as running them one after another.
+    """
     import queue
     import threading
 
@@ -2005,7 +2176,7 @@ def run_pipelined(args, data, cs, out):
                 ready.put(idx)
         except (
             BaseException
-        ) as e:  
+        ) as e:  # SystemExit from a failed ingest must reach the main thread
             failure.append(e)
         finally:
             ready.put(None)
@@ -2025,6 +2196,7 @@ def run_pipelined(args, data, cs, out):
     worker.join()
     if failure:
         raise failure[0]
+
 
 def main():
     apply_play_settings()
@@ -2274,7 +2446,7 @@ def main():
             "Set CHATSORTER_API_KEY in your environment (a paid-plan key)."
         )
     if args.stage == "report" and cs is None:
-        cs = ChatSorter(args.chatsorter_url, "unused")  
+        cs = ChatSorter(args.chatsorter_url, "unused")  # /health needs no key
 
     stages = (
         ["ingest", "retrieve", "answer", "judge", "report"]
@@ -2311,6 +2483,7 @@ def main():
             stage_judge(args, data, out)
         elif st == "report":
             stage_report(args, data, cs, out)
+
 
 if __name__ == "__main__":
     main()

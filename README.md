@@ -18,24 +18,24 @@ Memory is scoped by company, user and chat. Facts from one chat are not visible 
 
 ## Requirements
 
-- Python 3 (developed on 3.13; other versions are untested)
+- Python 3.10 or newer (developed and tested on 3.13; other versions are untested)
 - [Ollama](https://ollama.com) running on `localhost:11434`, with these models pulled:
   - `nomic-embed-text` for embeddings
   - `hf.co/unsloth/gemma-3-12b-it-GGUF:UD-Q3_K_XL` for summaries and fact extraction
 - A GPU is strongly recommended for the 12B model.
 
-The Ollama address and model names are currently constants in `features/embeddings/simple.py` and `features/summarization/generator.py`.
+The Ollama address and model names are currently constants in `chatsorter/features/embeddings/simple.py` and `chatsorter/features/summarization/generator.py`.
 
 ## Quick start
 
 ```
-pip install -r requirements.txt
+pip install chatsorter
 ollama pull nomic-embed-text
 ollama pull hf.co/unsloth/gemma-3-12b-it-GGUF:UD-Q3_K_XL
 ```
 
 ```python
-from chatsorter_sdk import ChatSorter
+from chatsorter import ChatSorter
 
 sorter = ChatSorter(user_id="alice")
 
@@ -45,7 +45,9 @@ print(result["facts"])
 print(sorter.search("where does alice live", chat_id="demo"))
 ```
 
-Run it from the repository root. Data is written under `./data` unless you set `BASE_DIR`.
+Data is written under `./data` in the directory you run from, unless you set `BASE_DIR`.
+
+The package on PyPI is built from the source in this repository. To work from source instead, clone the repository and run `pip install -e .` in its root.
 
 ## The SDK
 
@@ -59,13 +61,13 @@ Run it from the repository root. Data is written under `./data` unless you set `
 
 | Path | Purpose |
 |---|---|
-| `chatsorter_sdk.py` | The entry point: the `ChatSorter` class. |
-| `features/memory/` | `processor.py` handles each incoming message; `retrieval.py` answers searches. |
-| `features/summarization/` | Prompts and calls to the local model for summaries, facts and supersession checks. |
-| `features/storage/` | JSON storage for summaries and facts, and the FAISS vector index. |
-| `features/embeddings/` | Embeddings through Ollama, with a cache. |
-| `features/scoring/`, `features/extraction/` | Importance and confidence scoring, and entity extraction. |
-| `utils/`, `config.py` | Helpers and settings. |
+| `chatsorter/sdk.py` | The entry point: the `ChatSorter` class, importable as `from chatsorter import ChatSorter`. |
+| `chatsorter/features/memory/` | `processor.py` handles each incoming message; `retrieval.py` answers searches. |
+| `chatsorter/features/summarization/` | Prompts and calls to the local model for summaries, facts and supersession checks. |
+| `chatsorter/features/storage/` | JSON storage for summaries and facts, and the FAISS vector index. |
+| `chatsorter/features/embeddings/` | Embeddings through Ollama, with a cache. |
+| `chatsorter/features/scoring/`, `chatsorter/features/extraction/` | Importance and confidence scoring, and entity extraction. |
+| `chatsorter/utils/`, `chatsorter/config.py` | Helpers and settings. |
 | `benchmarks/` | The LoCoMo benchmark harness, method and results. |
 
 ## Configuration
@@ -74,7 +76,7 @@ Set these as ordinary environment variables.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `BASE_DIR` | `./data` | Where chats and vector indexes are stored |
+| `BASE_DIR` | `./data` (current directory) | Where chats and vector indexes are stored |
 | `ENVIRONMENT` | development | `production` or `staging` turns debug off |
 | `PORT`, `DEBUG`, `LOG_LEVEL` | see `config.py` | Runtime settings |
 | `CS_SEED` | `42` | Seed passed to the model |
